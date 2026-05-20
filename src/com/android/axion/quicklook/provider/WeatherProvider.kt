@@ -27,6 +27,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.provider.Settings
 import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
 import com.android.internal.util.alpha.OmniJawsClient
@@ -49,11 +50,21 @@ class WeatherProvider(context: Context, workerHandler: Handler) :
     override val providerType
         get() = QuickLookTarget.TYPE_WEATHER
 
-    override val settingsKey
-        get() = SettingsHelper.KEY_WEATHER
+    override val settingsKey: String?
+        get() = null
 
     override val priority
         get() = 100
+
+    override val isEnabled: Boolean
+        get() = getWeatherProvider() == SettingsHelper.WEATHER_PROVIDER_OMNIJAWS
+
+    private fun getWeatherProvider(): Int =
+        Settings.Secure.getInt(
+            context.contentResolver,
+            SettingsHelper.KEY_WEATHER_PROVIDER,
+            SettingsHelper.WEATHER_PROVIDER_OMNIJAWS,
+        )
 
     override fun getTargets(): List<QuickLookTarget> {
         val target = currentTarget
@@ -85,6 +96,24 @@ class WeatherProvider(context: Context, workerHandler: Handler) :
             }
         context.contentResolver.registerContentObserver(WEATHER_URI, true, weatherObserver!!)
         context.contentResolver.registerContentObserver(SETTINGS_URI, true, weatherObserver!!)
+
+        // Observe the weather provider setting so we re-query immediately when switched to OmniJaws
+        val sourceObserver =
+            object : ContentObserver(workerHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    if (isEnabled) {
+                        queryAndUpdate()
+                    } else {
+                        currentTarget = null
+                        notifyUpdate()
+                    }
+                }
+            }
+        context.contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(SettingsHelper.KEY_WEATHER_PROVIDER),
+            false,
+            sourceObserver,
+        )
 
         workerHandler.post(::queryAndUpdate)
     }

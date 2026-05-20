@@ -49,14 +49,6 @@ fun QuickLookSettingsScreen(onBack: () -> Unit) {
             PreferenceGroup(title = stringResource(R.string.quicklook_category_sources)) {
                 item {
                     SecureSettingSwitch(
-                        settingKey = SettingsHelper.KEY_WEATHER,
-                        title = stringResource(R.string.quicklook_weather_title),
-                        summary = stringResource(R.string.quicklook_weather_summary),
-                        defaultValue = true,
-                    )
-                }
-                item {
-                    SecureSettingSwitch(
                         settingKey = SettingsHelper.KEY_CALENDAR,
                         title = stringResource(R.string.quicklook_calendar_title),
                         summary = stringResource(R.string.quicklook_calendar_summary),

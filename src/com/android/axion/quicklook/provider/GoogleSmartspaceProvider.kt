@@ -28,6 +28,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Handler
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
@@ -60,6 +61,23 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
 
     override fun start() {
         Log.d(TAG, "start: isEnabled=$isEnabled")
+
+        // Observe weather provider changes to re-process cached targets
+        val sourceObserver =
+            object : android.database.ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    Log.d(TAG, "weather provider changed, re-requesting smartspace update")
+                    session?.requestSmartspaceUpdate()
+                }
+            }
+        context.contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(SettingsHelper.KEY_WEATHER_PROVIDER),
+            false,
+            sourceObserver,
+        )
+
+        if (!isEnabled) return
+
         val manager = context.getSystemService(SmartspaceManager::class.java)
         if (manager == null) {
             Log.w(TAG, "SmartspaceManager not available")
@@ -87,6 +105,13 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
             session = null
         }
     }
+
+    private fun getWeatherProvider(): Int =
+        Settings.Secure.getInt(
+            context.contentResolver,
+            SettingsHelper.KEY_WEATHER_PROVIDER,
+            SettingsHelper.WEATHER_PROVIDER_OMNIJAWS,
+        )
 
     private fun onTargetsAvailable(smartTargets: List<SmartspaceTarget>) {
         Log.d(TAG, "onTargetsAvailable: ${smartTargets.size} targets, isEnabled=$isEnabled")
@@ -136,6 +161,10 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
         if (st.featureType == FEATURE_MEDIA_INTERNAL) return null
 
         if (st.featureType == FEATURE_WEATHER) {
+            // Only convert Google weather when the user has selected Google as the weather
+            // provider. When OmniJaws is selected, WeatherProvider handles weather with the
+            // user's chosen icon pack.
+            if (getWeatherProvider() != SettingsHelper.WEATHER_PROVIDER_GOOGLE) return null
             return convertWeatherTarget(st)
         }
 
@@ -227,15 +256,19 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
         val title = header.title?.toString() ?: return null
         val rawCondition = header.subtitle?.toString() ?: ""
 
+        Log.i(TAG, "convertWeatherTarget: title=$title subtitle=$rawCondition" +
+            " icon=${header.icon != null}" +
+            " pendingIntent=${header.pendingIntent != null}" +
+            " intent=${header.intent != null}")
+
         val temp = title.replace(Regex("[^\\d.-]"), "")
         if (temp.isEmpty()) return null
 
-        val condition =
-            if (rawCondition.replace(Regex("[\\d°.,\\s CFcf-]"), "").isEmpty()) {
-                ""
-            } else {
-                rawCondition
-            }
+        // Keep the condition text from Google if it's actually a condition description.
+        // Google often returns the temperature again as subtitle (with or without unit) —
+        // detect that by checking if the subtitle is purely numeric/degree/unit characters.
+        val stripped = rawCondition.trim().replace(Regex("[\\d°.,\\s CFcf-]"), "")
+        val condition = if (stripped.isEmpty()) "" else rawCondition.trim()
 
         val extras =
             Bundle().apply {
@@ -244,8 +277,11 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
                 putLong(QuickLookTarget.EXTRA_WEATHER_TIMESTAMP, System.currentTimeMillis())
             }
 
+        Log.i(TAG, "convertWeatherTarget: temp=$temp condition=$condition")
+
         return QuickLookTarget.Builder("axql_gss_weather", QuickLookTarget.TYPE_WEATHER)
             .setTitle(title)
+            .setSubtitle(condition)
             .setIconBytes(header.icon?.let { iconToBytes(it) })
             .setScore(st.score)
             .setCreationTime(st.creationTimeMillis)

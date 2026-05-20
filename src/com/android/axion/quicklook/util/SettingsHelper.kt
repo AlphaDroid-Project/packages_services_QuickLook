@@ -23,17 +23,21 @@ import android.provider.Settings
 
 object SettingsHelper {
 
-    const val KEY_WEATHER = "nt_quicklook_weather"
-    const val KEY_CALENDAR = "nt_quicklook_events"
-    const val KEY_ALARM = "nt_quicklook_alarm"
-    const val KEY_MEDIA = "nt_quicklook_np"
-    const val KEY_SMARTSPACER = "nt_quicklook_smartspacer"
-    const val KEY_GOOGLE_SMARTSPACE = "nt_quicklook_google_smartspace"
-    const val KEY_NOW_PLAYING = "nt_quicklook_now_playing"
+    const val KEY_WEATHER_PROVIDER = "quick_look_weather_provider"
+    const val WEATHER_PROVIDER_DISABLED = 0
+    const val WEATHER_PROVIDER_OMNIJAWS = 1
+    const val WEATHER_PROVIDER_GOOGLE = 2
+
+    const val KEY_CALENDAR = "quick_look_calendar"
+    const val KEY_ALARM = "quick_look_alarm"
+    const val KEY_MEDIA = "quick_look_media"
+    const val KEY_SMARTSPACER = "quick_look_smartspacer"
+    const val KEY_GOOGLE_SMARTSPACE = "quick_look_google_smartspace"
+    const val KEY_NOW_PLAYING = "quick_look_now_playing"
 
     private val ALL_KEYS =
         arrayOf(
-            KEY_WEATHER,
+            KEY_WEATHER_PROVIDER,
             KEY_CALENDAR,
             KEY_ALARM,
             KEY_MEDIA,

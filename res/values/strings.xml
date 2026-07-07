@@ -13,7 +13,22 @@
     <string name="quicklook_category_smartspace">Smartspace</string>
 
     <string name="quicklook_weather_title">Weather</string>
+    <string name="quicklook_weather_provider_title">Weather Provider</string>
+    <string name="quicklook_weather_provider_summary">Select source for ambient weather</string>
+    <string name="quicklook_weather_provider_disabled">Disabled</string>
+    <string name="quicklook_weather_provider_omnijaws">OmniJaws (Customizable)</string>
+    <string name="quicklook_weather_provider_google">Google</string>
     <string name="quicklook_weather_summary">Current weather conditions from OmniJaws</string>
+    <string name="weather_settings_title">OmniJaws App Settings</string>
+    <string name="weather_settings_summary">Setup icon pack and refresh interval</string>
+    <string name="lockscreen_weather_location_title">Current location</string>
+    <string name="lockscreen_weather_location_summary">Display current weather location</string>
+    <string name="lockscreen_weather_text_title">Current condition</string>
+    <string name="lockscreen_weather_text_summary">Display current weather condition summary</string>
+    <string name="lockscreen_weather_wind_info_title">Wind info</string>
+    <string name="lockscreen_weather_wind_info_summary">Display current wind speed and direction</string>
+    <string name="lockscreen_weather_humidity_info_title">Humidity info</string>
+    <string name="lockscreen_weather_humidity_info_summary">Display current humidity in percentage</string>
     <string name="quicklook_calendar_title">Calendar</string>
     <string name="quicklook_calendar_summary">Upcoming calendar events</string>
     <string name="quicklook_alarm_title">Next alarm</string>

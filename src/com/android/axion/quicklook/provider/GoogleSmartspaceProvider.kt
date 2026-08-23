@@ -168,17 +168,18 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
             return convertWeatherTarget(st)
         }
 
+        // The head-to-head template is not evidence of a match: Google draws athlete stats and
+        // matchup previews on it too. Only the feature type says this is a scoreboard, and a
+        // card we cannot read as one still renders as an ordinary Smartspace card.
         if (st.featureType == FEATURE_SPORTS) {
-            return convertSportsTarget(st)
-        }
-
-        val h2h = try {
-            st.templateData as? HeadToHeadTemplateData
-        } catch (_: Exception) {
-            null
-        }
-        if (h2h != null) {
-            return convertHeadToHeadTarget(st, h2h)
+            val h2h = try {
+                st.templateData as? HeadToHeadTemplateData
+            } catch (_: Exception) {
+                null
+            }
+            val sports =
+                if (h2h != null) convertHeadToHeadTarget(st, h2h) else convertSportsTarget(st)
+            if (sports != null) return sports
         }
 
         val header = st.headerAction
@@ -374,8 +375,11 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
             parseCompetitorText(team1Text, team2Text, this)
         }
 
-        if (!extras.containsKey(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME) &&
-            team1Text.isEmpty() && team2Text.isEmpty()) return null
+        // No field carries a score: the template is five strings, and a scoreline only exists
+        // when the sender ends both competitor texts with a number. Without that there is
+        // nothing to put either side of the "vs", so this is not a scoreboard.
+        if (!extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE1) ||
+            !extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE2)) return null
 
         val header = st.headerAction
         val base = st.baseAction

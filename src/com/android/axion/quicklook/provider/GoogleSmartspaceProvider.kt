@@ -34,6 +34,7 @@ import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
 import com.android.axion.quicklook.QuickLookAction
 import com.android.axion.quicklook.QuickLookTarget
+import com.android.axion.quicklook.SportsShape
 import com.android.axion.quicklook.util.SettingsHelper
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executor
@@ -306,10 +307,17 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
                 safeGetString(he, "matchTimeSummary")?.let {
                     putString(QuickLookTarget.EXTRA_SPORTS_STATUS_DETAIL, it)
                 }
-                safeGetString(he, "firstCompetitorScore")?.let {
+                // Competitor names: try header first (most structured source)
+                safeGetString(he, "firstCompetitorName")?.takeIf(SportsShape::isLikelyTeamName)?.let {
+                    putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, it)
+                }
+                safeGetString(he, "secondCompetitorName")?.takeIf(SportsShape::isLikelyTeamName)?.let {
+                    putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, it)
+                }
+                safeGetString(he, "firstCompetitorScore")?.takeIf(SportsShape::isPlausibleScore)?.let {
                     putString(QuickLookTarget.EXTRA_SPORTS_SCORE1, it)
                 }
-                safeGetString(he, "secondCompetitorScore")?.let {
+                safeGetString(he, "secondCompetitorScore")?.takeIf(SportsShape::isPlausibleScore)?.let {
                     putString(QuickLookTarget.EXTRA_SPORTS_SCORE2, it)
                 }
                 safeGetBitmap(he, "firstCompetitorLogo")?.let { bmp ->
@@ -320,13 +328,23 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
                 }
             }
             baseExtras?.let { be ->
+                if (!containsKey(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME)) {
+                    safeGetString(be, "firstCompetitorName")?.takeIf(SportsShape::isLikelyTeamName)?.let {
+                        putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, it)
+                    }
+                }
+                if (!containsKey(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME)) {
+                    safeGetString(be, "secondCompetitorName")?.takeIf(SportsShape::isLikelyTeamName)?.let {
+                        putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, it)
+                    }
+                }
                 if (!containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE1)) {
-                    safeGetString(be, "firstCompetitorScore")?.let {
+                    safeGetString(be, "firstCompetitorScore")?.takeIf(SportsShape::isPlausibleScore)?.let {
                         putString(QuickLookTarget.EXTRA_SPORTS_SCORE1, it)
                     }
                 }
                 if (!containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE2)) {
-                    safeGetString(be, "secondCompetitorScore")?.let {
+                    safeGetString(be, "secondCompetitorScore")?.takeIf(SportsShape::isPlausibleScore)?.let {
                         putString(QuickLookTarget.EXTRA_SPORTS_SCORE2, it)
                     }
                 }
@@ -339,6 +357,11 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
             !extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE1)) return null
 
         parseTitleForTeams(title, extras)
+
+        // Only emit TYPE_SPORTS when we have something recognisable as a scoreboard.
+        // Without this guard a stats-only card ("54 min, 2 shots …") or athlete matchup
+        // would be split down the middle into two bogus "team" columns on the UI side.
+        if (!isPlausibleSportsTarget(extras)) return null
 
         return QuickLookTarget.Builder(
                 "axql_gss_sports_${st.smartspaceTargetId}",
@@ -375,11 +398,19 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
             parseCompetitorText(team1Text, team2Text, this)
         }
 
-        // No field carries a score: the template is five strings, and a scoreline only exists
-        // when the sender ends both competitor texts with a number. Without that there is
-        // nothing to put either side of the "vs", so this is not a scoreboard.
-        if (!extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE1) ||
-            !extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE2)) return null
+        // The H2H template is used for scoreboards, player matchup previews and live stats
+        // snapshots. Only the first one fits our scoreboard UI. Require both a score AND
+        // recognisable team names on both sides — otherwise fall through to the generic
+        // Smartspace renderer below, which is strictly better than two columns of garbage.
+        val isScoreboard =
+            extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE1) &&
+            extras.containsKey(QuickLookTarget.EXTRA_SPORTS_SCORE2) &&
+            SportsShape.isLikelyTeamName(extras.getString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME)) &&
+            SportsShape.isLikelyTeamName(extras.getString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME)) &&
+            SportsShape.isPlausibleScore(extras.getString(QuickLookTarget.EXTRA_SPORTS_SCORE1)) &&
+            SportsShape.isPlausibleScore(extras.getString(QuickLookTarget.EXTRA_SPORTS_SCORE2))
+
+        if (!isScoreboard) return null
 
         val header = st.headerAction
         val base = st.baseAction
@@ -400,29 +431,68 @@ class GoogleSmartspaceProvider(context: Context, workerHandler: Handler) :
     }
 
     private fun parseCompetitorText(team1: String, team2: String, extras: Bundle) {
-        val scoreRegex = Regex("""(\D*?)\s*(\d+)\s*$""")
-        val m1 = scoreRegex.find(team1)
-        val m2 = scoreRegex.find(team2)
-        if (m1 != null && m2 != null) {
+        // Name part must be purely letters/punctuation (no digits) and reasonable length.
+        // Score part must be 1–3 digits (football/basketball/tennis/hockey all fit).
+        // This rejects "54 min, 2 shots, 0 goals" which the old regex split into a fake
+        // score 0 with "54 min, 2 shots, " as the "team".
+        //
+        // The no-digit rule here is narrower than [SportsShape.isLikelyTeamName], which does
+        // allow them, and deliberately so: this regex has to find the boundary between a name
+        // and a score inside one string, where a trailing number is genuinely ambiguous —
+        // "Schalke 04" would parse as Schalke scoring 4. Failing to split costs a scoreboard
+        // that renders as a generic card; splitting wrongly invents a score. Where names and
+        // scores arrive in separate fields, digits in names are unambiguous and allowed.
+        val scoreRegex =
+            Regex("""^([A-Za-zÀ-ÿ.'& ]{2,40})\s+(\d{1,3})\s*$""")
+        val m1 = scoreRegex.find(team1.trim())
+        val m2 = scoreRegex.find(team2.trim())
+        if (m1 != null && m2 != null &&
+            SportsShape.isLikelyTeamName(m1.groupValues[1]) &&
+            SportsShape.isLikelyTeamName(m2.groupValues[1])) {
             extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, m1.groupValues[1].trim())
             extras.putString(QuickLookTarget.EXTRA_SPORTS_SCORE1, m1.groupValues[2])
             extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, m2.groupValues[1].trim())
             extras.putString(QuickLookTarget.EXTRA_SPORTS_SCORE2, m2.groupValues[2])
         } else {
-            extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, team1)
-            extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, team2)
+            extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, team1.trim())
+            extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, team2.trim())
+            // Intentionally do NOT put SCORE1 / SCORE2 here. Without a clean score-style
+            // parse there is no reliable score, and callers use the absence of those keys
+            // to decide that this is not a scoreboard.
         }
     }
 
     private fun parseTitleForTeams(title: String?, extras: Bundle) {
         if (title.isNullOrEmpty()) return
-        if (extras.containsKey(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME)) return
-        val vsMatch = Regex("""(.+?)\s+(?:vs\.?|v)\s+(.+)""", RegexOption.IGNORE_CASE).find(title)
+        if (extras.containsKey(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME) &&
+            extras.containsKey(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME)) return
+        val vsMatch =
+            Regex("""(.+?)\s+(?:vs\.?|v\.?)\s+(.+)""", RegexOption.IGNORE_CASE).find(title)
         if (vsMatch != null) {
-            extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, vsMatch.groupValues[1].trim())
-            extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, vsMatch.groupValues[2].trim())
+            val t1 = vsMatch.groupValues[1].trim()
+            val t2 = vsMatch.groupValues[2].trim()
+            if (SportsShape.isLikelyTeamName(t1) && SportsShape.isLikelyTeamName(t2)) {
+                extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME, t1)
+                extras.putString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME, t2)
+            }
         }
     }
+
+    /**
+     * Final gate before emitting TYPE_SPORTS. Anything that is not scoreboard-shaped is
+     * rejected here so `convertTarget` falls through to the generic Smartspace path — a
+     * live-stats snapshot has no business in a score/team-column layout.
+     *
+     * The rule itself lives in [SportsShape], shared with SystemUI, which asks the same
+     * question about events that reach it by the notification route instead.
+     */
+    private fun isPlausibleSportsTarget(extras: Bundle): Boolean =
+        SportsShape.isScoreboard(
+            extras.getString(QuickLookTarget.EXTRA_SPORTS_TEAM1_NAME),
+            extras.getString(QuickLookTarget.EXTRA_SPORTS_TEAM2_NAME),
+            extras.getString(QuickLookTarget.EXTRA_SPORTS_SCORE1),
+            extras.getString(QuickLookTarget.EXTRA_SPORTS_SCORE2),
+        )
 
     private fun safeGetString(bundle: Bundle, key: String): String? {
         return try {

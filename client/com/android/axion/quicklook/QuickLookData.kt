@@ -79,6 +79,7 @@ data class NowPlayingData(
     val isRecognition: Boolean = false,
     val isFavorite: Boolean = false,
     val iconOverride: Int = 0,
+    val status: String = QuickLookTarget.STATUS_MATCH,
 )
 
 data class SportsData(
@@ -241,6 +242,8 @@ val QuickLookTarget.nowPlayingData: NowPlayingData?
                 extras?.getBoolean(QuickLookTarget.EXTRA_NOW_PLAYING_IS_FAVORITE, false) ?: false,
             iconOverride =
                 extras?.getInt(QuickLookTarget.EXTRA_NOW_PLAYING_ICON_OVERRIDE, 0) ?: 0,
+            status = extras?.getString(QuickLookTarget.EXTRA_NOW_PLAYING_STATUS)
+                ?: QuickLookTarget.STATUS_MATCH,
         )
     }
 

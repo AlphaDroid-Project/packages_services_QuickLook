@@ -130,6 +130,9 @@ private constructor(
         const val EXTRA_NOW_PLAYING_TITLE = "np_title"
         const val EXTRA_NOW_PLAYING_ARTIST = "np_artist"
         const val EXTRA_NOW_PLAYING_ALBUM_ART_URI = "np_album_art_uri"
+        const val EXTRA_NOW_PLAYING_STATUS = "np_status"
+
+        const val STATUS_MATCH = "match"
 
         const val EXTRA_SPORTS_TEAM1_NAME = "sports_team1_name"
         const val EXTRA_SPORTS_TEAM2_NAME = "sports_team2_name"

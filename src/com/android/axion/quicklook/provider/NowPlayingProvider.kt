@@ -23,7 +23,6 @@ import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
-import android.os.SystemProperties
 import android.provider.Settings
 import android.util.Log
 import com.android.axion.platform.AxPlatformClient
@@ -58,12 +57,17 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
      * so while [sessionArmed] the session owns the chip and ASI only supplies content.
      */
     private val sessionArmed: Boolean
-        get() = backgroundSupported && SystemProperties.getBoolean(SESSION_PROP, false)
+        get() = backgroundSupported && isEnabled
 
+    // Display only. The setting going off means this surface should stop claiming the chip; it
+    // does not mean this class stops the microphone, which is not a reader's call to make.
     private val settingsObserver =
         object : ContentObserver(workerHandler) {
             override fun onChange(selfChange: Boolean) {
-                setSessionArmed(isEnabled)
+                if (!sessionArmed) {
+                    resetCloudBackoff()
+                    clearChip()
+                }
             }
         }
 
@@ -125,7 +129,6 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
                 false,
                 settingsObserver,
             )
-            setSessionArmed(isEnabled)
         }
     }
 
@@ -133,31 +136,13 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         workerHandler.removeCallbacks(identifyingTimeout)
         if (recognizerInstalled && backgroundSupported) {
             context.contentResolver.unregisterContentObserver(settingsObserver)
-            setSessionArmed(false)
         }
         AxPlatformClient.getInstance().removeListener(listener)
     }
 
     /**
-     * The mic is only worth running while something can render what it hears, so the session
-     * tracks the setting instead of outliving it.
-     */
-    private fun setSessionArmed(armed: Boolean) {
-        if (!backgroundSupported || armed == sessionArmed) return
-        try {
-            SystemProperties.set(SESSION_PROP, if (armed) "1" else "0")
-        } catch (e: RuntimeException) {
-            Log.e(TAG, "cannot set $SESSION_PROP", e)
-            return
-        }
-        Log.i(TAG, "session " + if (armed) "armed" else "disarmed")
-        resetCloudBackoff()
-        if (!armed) clearChip()
-    }
-
-    /**
-     * The only teardown, and the only caller is [setSessionArmed] turning background
-     * recognition off. Nothing else clears the chip: a newer recognition replaces it.
+     * The only teardown, and the only caller is the setting going off. Nothing else clears the
+     * chip: a newer recognition replaces it.
      */
     private fun clearChip() {
         workerHandler.removeCallbacks(identifyingTimeout)
@@ -533,11 +518,10 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
             "com.google.android.ambientindication.extra.IS_FAVORITE"
 
         /** Gate SoftwareMusicHal polls on; this provider owns its value. */
-        private const val SESSION_PROP = "sys.now_playing.enabled"
 
         /**
          * After two consecutive cloud misses, space further cloud sends by this much until
-         * a cloud hit or [SESSION_PROP] disarms. Not a same-cycle brake — the poll is 30 s.
+         * a cloud hit or the setting going off. Not a same-cycle brake — the poll is 30 s.
          */
         private const val CLOUD_BACKOFF_MILLIS = 90_000L
 

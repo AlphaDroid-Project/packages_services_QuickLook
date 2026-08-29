@@ -147,14 +147,6 @@ fun QuickLookSettingsScreen(onBack: () -> Unit) {
                         defaultValue = true,
                     )
                 }
-                item {
-                    SecureSettingSwitch(
-                        settingKey = SettingsHelper.KEY_NOW_PLAYING,
-                        title = stringResource(R.string.quicklook_now_playing_title),
-                        summary = stringResource(R.string.quicklook_now_playing_summary),
-                        defaultValue = true,
-                    )
-                }
             }
 
             PreferenceGroup(title = stringResource(R.string.quicklook_category_smartspace)) {

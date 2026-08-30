@@ -19,11 +19,9 @@ package com.android.axion.quicklook.provider
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
-import android.provider.Settings
 import android.util.Log
 import com.android.axion.platform.AxPlatformClient
 import com.android.axion.quicklook.QuickLookAction
@@ -50,27 +48,6 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         endCloudSearch()
     }
 
-    /**
-     * ASI drives the indication off its own AOD state machine: it drops a result whenever a
-     * recognition fails, expires the replacement on a 10s/70s TTL, and skips the broadcast
-     * entirely unless it has seen a SCREEN_ON. None of that matches a session the user armed,
-     * so while [sessionArmed] the session owns the chip and ASI only supplies content.
-     */
-    private val sessionArmed: Boolean
-        get() = backgroundSupported && isEnabled
-
-    // Display only. The setting going off means this surface should stop claiming the chip; it
-    // does not mean this class stops the microphone, which is not a reader's call to make.
-    private val settingsObserver =
-        object : ContentObserver(workerHandler) {
-            override fun onChange(selfChange: Boolean) {
-                if (!sessionArmed) {
-                    resetCloudBackoff()
-                    clearChip()
-                }
-            }
-        }
-
     private val listener = object : AxPlatformClient.Listener() {
         override fun onNowPlayingChanged(action: String, data: Bundle) {
             workerHandler.post { handleData(action, data) }
@@ -80,8 +57,10 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
     override val providerType
         get() = QuickLookTarget.TYPE_NOW_PLAYING
 
+    // The media source covers this surface; whether the phone listens is not this class's
+    // question.
     override val settingsKey
-        get() = SettingsHelper.KEY_NOW_PLAYING
+        get() = SettingsHelper.KEY_MEDIA
 
     override val priority
         get() = 225
@@ -93,17 +72,6 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         } catch (e: PackageManager.NameNotFoundException) {
             false
         }
-    }
-
-    /**
-     * The software trigger lives in system_server (SoftwareMusicHal). This bool is the
-     * per-device validation gate: overlay it true after the session is proven on that
-     * hardware. ASI alone still buys on-demand recognition and chip rendering.
-     */
-    private val backgroundSupported: Boolean by lazy {
-        context.resources.getBoolean(
-            com.android.internal.R.bool.config_supportsBackgroundMusicRecognition
-        )
     }
 
     override val isEnabled: Boolean
@@ -119,37 +87,15 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
             Log.i(TAG, "$RECOGNIZER_PACKAGE absent, Now Playing unavailable")
             return
         }
-        Log.d(TAG, "start: isEnabled=$isEnabled background=$backgroundSupported")
+        Log.d(TAG, "start: isEnabled=$isEnabled")
         val client = AxPlatformClient.getInstance()
         client.init(context)
         client.addListener(listener)
-        if (backgroundSupported) {
-            context.contentResolver.registerContentObserver(
-                Settings.Secure.getUriFor(SettingsHelper.KEY_NOW_PLAYING),
-                false,
-                settingsObserver,
-            )
-        }
     }
 
     override fun shutdown() {
         workerHandler.removeCallbacks(identifyingTimeout)
-        if (recognizerInstalled && backgroundSupported) {
-            context.contentResolver.unregisterContentObserver(settingsObserver)
-        }
         AxPlatformClient.getInstance().removeListener(listener)
-    }
-
-    /**
-     * The only teardown, and the only caller is the setting going off. Nothing else clears the
-     * chip: a newer recognition replaces it.
-     */
-    private fun clearChip() {
-        workerHandler.removeCallbacks(identifyingTimeout)
-        currentTarget = null
-        holdingSong = false
-        identifying = false
-        notifyUpdate()
     }
 
     private fun handleData(action: String, data: Bundle) {
@@ -353,18 +299,11 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         cloudBackoff = false
     }
 
-    private fun resetCloudBackoff() {
-        cloudAttemptPending = false
-        consecutiveCloudMisses = 0
-        cloudBackoff = false
-        lastCloudSearchAt = 0L
-    }
-
     private fun handleHide() {
         // Measured on astonc 2026-08-24: with Enhance Now Playing on, ASI sends no HIDE at
         // all — not for NOT_MUSIC, not for SCREEN_OFF. Kept as an explicit ignore so the
         // action is accounted for rather than silently dropped.
-        Log.d(TAG, "hide ignored; only turning the setting off clears the chip")
+        Log.d(TAG, "hide ignored; a newer recognition is the only thing that replaces a chip")
     }
 
     /**

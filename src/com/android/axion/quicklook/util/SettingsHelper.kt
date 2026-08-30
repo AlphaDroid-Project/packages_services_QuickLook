@@ -33,7 +33,6 @@ object SettingsHelper {
     const val KEY_MEDIA = "quick_look_media"
     const val KEY_SMARTSPACER = "quick_look_smartspacer"
     const val KEY_GOOGLE_SMARTSPACE = "quick_look_google_smartspace"
-    const val KEY_NOW_PLAYING = "now_playing_enabled"
 
     private val ALL_KEYS =
         arrayOf(
@@ -43,7 +42,6 @@ object SettingsHelper {
             KEY_MEDIA,
             KEY_SMARTSPACER,
             KEY_GOOGLE_SMARTSPACE,
-            KEY_NOW_PLAYING,
         )
 
     fun registerSettingsObserver(

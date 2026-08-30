@@ -19,9 +19,11 @@ package com.android.axion.quicklook.provider
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import com.android.axion.platform.AxPlatformClient
 import com.android.axion.quicklook.QuickLookAction
@@ -39,6 +41,7 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
     private var consecutiveCloudMisses = 0
     private var cloudBackoff = false
     private var cloudAttemptPending = false
+    private var listeningObserver: ContentObserver? = null
 
     /** ASI's cloud window is ~20s. No result → Unknown song, not Request failed. */
     private val identifyingTimeout = Runnable {
@@ -91,12 +94,49 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         val client = AxPlatformClient.getInstance()
         client.init(context)
         client.addListener(listener)
+        if (listeningObserver == null) {
+            val observer =
+                object : ContentObserver(workerHandler) {
+                    override fun onChange(selfChange: Boolean) {
+                        // Display hygiene, not arming: this class does not write the gate.
+                        resetCloudBackoff()
+                        if (!listeningEnabled()) {
+                            clearChip()
+                        }
+                    }
+                }
+            listeningObserver = observer
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(LISTENING_SETTING),
+                false,
+                observer,
+            )
+        }
     }
 
     override fun shutdown() {
         workerHandler.removeCallbacks(identifyingTimeout)
+        listeningObserver?.let {
+            context.contentResolver.unregisterContentObserver(it)
+            listeningObserver = null
+        }
         AxPlatformClient.getInstance().removeListener(listener)
     }
+
+    /**
+     * The only teardown, and the only caller is listening going off. Nothing else clears the
+     * chip: a newer recognition replaces it.
+     */
+    private fun clearChip() {
+        workerHandler.removeCallbacks(identifyingTimeout)
+        currentTarget = null
+        holdingSong = false
+        identifying = false
+        notifyUpdate()
+    }
+
+    private fun listeningEnabled(): Boolean =
+        Settings.Secure.getInt(context.contentResolver, LISTENING_SETTING, 0) != 0
 
     private fun handleData(action: String, data: Bundle) {
         Log.d(TAG, "handleData: action=$action")
@@ -281,7 +321,7 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
     /**
      * Cloud misses only. A local UNRECOGNIZED does not count; a local match does not
      * clear backoff. Two consecutive cloud misses space further sends at
-     * [CLOUD_BACKOFF_MILLIS] until a cloud hit or the session trigger drops.
+     * [CLOUD_BACKOFF_MILLIS] until a cloud hit or listening is toggled.
      */
     private fun onCloudAttemptMissed() {
         if (!cloudAttemptPending) return
@@ -299,11 +339,18 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         cloudBackoff = false
     }
 
+    private fun resetCloudBackoff() {
+        cloudAttemptPending = false
+        consecutiveCloudMisses = 0
+        cloudBackoff = false
+        lastCloudSearchAt = 0L
+    }
+
     private fun handleHide() {
         // Measured on astonc 2026-08-24: with Enhance Now Playing on, ASI sends no HIDE at
         // all — not for NOT_MUSIC, not for SCREEN_OFF. Kept as an explicit ignore so the
         // action is accounted for rather than silently dropped.
-        Log.d(TAG, "hide ignored; a newer recognition is the only thing that replaces a chip")
+        Log.d(TAG, "hide ignored; only turning listening off clears the chip")
     }
 
     /**
@@ -456,11 +503,15 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
         private const val EXTRA_IS_FAVORITE =
             "com.google.android.ambientindication.extra.IS_FAVORITE"
 
-        /** Gate SoftwareMusicHal polls on; this provider owns its value. */
+        /**
+         * Sound / lockscreen shortcut. Observed here for display only — never written, never
+         * used as [settingsKey].
+         */
+        private const val LISTENING_SETTING = "now_playing_enabled"
 
         /**
          * After two consecutive cloud misses, space further cloud sends by this much until
-         * a cloud hit or the setting going off. Not a same-cycle brake — the poll is 30 s.
+         * a cloud hit or listening is toggled. Not a same-cycle brake — the poll is 30 s.
          */
         private const val CLOUD_BACKOFF_MILLIS = 90_000L
 

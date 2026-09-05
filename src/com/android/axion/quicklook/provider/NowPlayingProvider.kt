@@ -508,7 +508,7 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
          * used as [settingsKey]. Our background-recognition switch, not ASI's on-demand
          * `now_playing_enabled` master.
          */
-        private const val LISTENING_SETTING = "background_music_recognition"
+        private const val LISTENING_SETTING = Settings.Secure.BACKGROUND_MUSIC_RECOGNITION
 
         /**
          * After two consecutive cloud misses, space further cloud sends by this much until

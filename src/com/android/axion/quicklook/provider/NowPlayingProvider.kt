@@ -505,9 +505,10 @@ class NowPlayingProvider(context: Context, workerHandler: Handler) :
 
         /**
          * Sound / lockscreen shortcut. Observed here for display only — never written, never
-         * used as [settingsKey].
+         * used as [settingsKey]. Our background-recognition switch, not ASI's on-demand
+         * `now_playing_enabled` master.
          */
-        private const val LISTENING_SETTING = "now_playing_enabled"
+        private const val LISTENING_SETTING = "background_music_recognition"
 
         /**
          * After two consecutive cloud misses, space further cloud sends by this much until
